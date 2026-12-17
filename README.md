@@ -27,14 +27,16 @@ after usage limits reset.
 | Path | What it is |
 |---|---|
 | `install.sh` | Installs/updates the setup into one repo. It writes `.claude/orchestration.conf` (branches, stack, commands, policy) on the first run, then renders the files below into the repo. |
-| `repo/` | The per-repo kit: the cowork-bridge channel server (`.claude/bridge`), hooks (bash guard, lint, reply guard), 6 agents, the `work-package` SOP skill, the worker scripts (`worker.sh`, `worker-up.sh`, `worker-spawner.sh`, branch-trust), the sealed pre-push hook, and the `guard-selftest.sh` smoke test. |
-| `scripts/worker-retire.sh` (in `repo/`) | Retires a finished worker (merged, clean, no open task): closes its tmux session, removes the worktree, deletes the branch. Cowork requests it, or the spawner's sweep does it after `RETIRE_AFTER_H`. |
+| `repo/` | The per-repo kit: the cowork-bridge channel server (`.claude/bridge`), hooks (bash guard, lint, reply guard), 8 agents (`implementer`, `test-author`, `test-runner`, `integration-runner`, `code-reviewer`, `pr-reviewer`, plus `prompt-engineer` / `prompt-evaluator` for repos that keep LLM prompts as files), the `work-package` SOP skill, the worker scripts (`worker.sh`, `worker-up.sh`, `worker-spawner.sh`, `worker-retire.sh`, `worker-recycle.sh`, `worker-watchdog.sh`, branch-trust and watchdog libs), the sealed pre-push hook, and the `guard-selftest.sh` smoke test. |
+| `scripts/worker-retire.sh`, `worker-recycle.sh` (in `repo/`) | Retire a finished worker (merged, clean, no open task): closes its tmux session, removes the worktree, deletes the branch. Cowork requests it, or the spawner's sweep does it after `RETIRE_AFTER_H`. Recycle restarts an idle worker in a fresh session on the same worktree, so the next package does not pay for the old context. |
+| `scripts/worker-watchdog.sh` (in `repo/`) | Alerts when the spawner stops (stale heartbeat) and when a worker with an open task sits at a permission prompt: an alert file, a nudge task and a phone push. |
 | `mac/setup.sh` | One-time machine setup. It checks the tools, writes the global `~/.claude` defaults and installs the tracker hooks. |
 | `mac/launchd/install.sh` | Login agents: the tracker server plus one worker spawner per repo. They always run and restart themselves. |
 | `mac/tracker/` | The agent tracker: a phone board, plus ntfy pushes for anything that needs you. |
 | `skills/` | Two Cowork skills: `cc-orchestrator` (day-to-day operation) and `cc-orchestration-setup` (install and repair). |
 | `docs/` | `ARCHITECTURE.md` (how and why), `TROUBLESHOOTING.md`. |
-| `tests/run-battery.sh` | The full regression run of the kit: about 740 tests on guards, hooks and worker scripts. |
+| `tests/run-battery.sh` | The full regression run of the kit: about 1,100 tests on guards, hooks, worker scripts, retire/recycle and the watchdog. |
+| `CHANGELOG.md` | What changed in the kit, newest first. |
 
 ## Quick start (about 20 minutes)
 Hand this README to a Cowork session that has the `cc-orchestration-setup` skill, and it walks you through
@@ -53,12 +55,15 @@ the steps. Or run them by hand:
 6. **Cowork.** Add the two skills from `skills/` to your Claude account. Connect the folder that contains
    the repo and its `<repo>-wt` worktree folder. Then say what to build.
 
-Updating: `git -C ~/cc-orchestration pull && ~/cc-orchestration/install.sh <repo>`, then PR the diff.
+Updating: `git -C ~/cc-orchestration pull && ~/cc-orchestration/install.sh <repo>`, then PR the diff. After it merges, restart the spawner so it runs the new scripts: `launchctl kickstart -k gui/$(id -u)/<label>` (see `launchctl list | grep cc-spawner`), or re-run `mac/launchd/install.sh`. Recommended CI tweak (the kit never edits workflows): add a `concurrency` block to your CI workflow so a new commit cancels the superseded run, but never a run on the release branch (a deploy must not be cut off): `concurrency: { group: "ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}", cancel-in-progress: "${{ github.ref != 'refs/heads/main' }}" }` (replace `main` with your release branch).
+
+## What's new (2026-12)
+See `CHANGELOG.md`. In short: Sonnet workers and Haiku test runners, one worker per package with recycle, task branches (a spawn request's second line is the base), a leaner work-package SOP (full suite and scoped integration once per package, one review round), a spawner heartbeat with a stuck-worker watchdog, PRs into the release branch allowed (merging stays human-only), and guard rules that keep workers away from spawn, retire and recycle requests.
 
 ## The policy it enforces (change it in `orchestration.conf`)
 - **Workers** push only feature branches (`feat/*`, `fix/*`, `chore/*`, `wp*`). They open PRs into BASE
-  and merge them themselves when the reviewer approves, CI is green and there are no conflicts. They
-  never push to BASE or RELEASE directly. They never edit `.env*`, migrations, CI workflows, Claude
+  (or a task branch) and merge them themselves when the reviewer approves, CI is green and there are no
+  conflicts. They never push to BASE or RELEASE directly, and never merge into RELEASE. They never edit `.env*`, migrations, CI workflows, Claude
   settings, hooks or git hooks.
 - **Money.** A worker may spend up to WORKER_USD on paid API runs. Up to HUMAN_USD, Cowork decides.
   Above that, you do.

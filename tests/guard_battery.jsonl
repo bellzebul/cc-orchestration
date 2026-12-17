@@ -151,19 +151,19 @@
 {"cmd": "echo /tmp/x | xargs -I{} cp {} .env", "expect": "block", "why": "wrap-xargs-I-cp"}
 {"cmd": "uv run python x.py --env .env", "expect": "pass", "why": "pass-uv-run-python-env-flag"}
 {"cmd": "uv run pytest -q", "expect": "pass", "why": "pass-uv-run-pytest"}
-{"cmd": "gh pr create --base main --title t", "expect": "block", "why": "create-base-main"}
-{"cmd": "gh pr create --title t --base main", "expect": "block", "why": "create-base-main-last"}
-{"cmd": "gh pr create --title \"x 1\" --base main", "expect": "block", "why": "create-base-main-quoted-title"}
-{"cmd": "gh pr create -B main --title t", "expect": "block", "why": "create-B-main"}
-{"cmd": "gh pr create -B main", "expect": "block", "why": "create-B-main-bare"}
-{"cmd": "gh pr create --base=main --title t --body b", "expect": "block", "why": "create-base-eq-main"}
-{"cmd": "gh pr create --base \"main\"", "expect": "block", "why": "create-base-dq-main"}
-{"cmd": "gh pr create --base main&&echo", "expect": "block", "why": "create-base-main-andand"}
-{"cmd": "gh pr create -B main&& echo", "expect": "block", "why": "create-B-main-andand"}
-{"cmd": "gh pr create \\\n--base main", "expect": "block", "why": "create-bsnl-base-main"}
-{"cmd": "gh pr edit 5 --base main", "expect": "block", "why": "edit-base-main"}
-{"cmd": "gh pr edit 5 -B main", "expect": "block", "why": "edit-B-main"}
-{"cmd": "gh pr edit 3 --base 'main'", "expect": "block", "why": "edit-base-sq-main"}
+{"cmd": "gh pr create --base main --title t", "expect": "pass", "why": "pass-create-base-main"}
+{"cmd": "gh pr create --title t --base main", "expect": "pass", "why": "pass-create-base-main-last"}
+{"cmd": "gh pr create --title \"x 1\" --base main", "expect": "pass", "why": "pass-create-base-main-quoted-title"}
+{"cmd": "gh pr create -B main --title t", "expect": "pass", "why": "pass-create-B-main"}
+{"cmd": "gh pr create -B main", "expect": "pass", "why": "pass-create-B-main-bare"}
+{"cmd": "gh pr create --base=main --title t --body b", "expect": "pass", "why": "pass-create-base-eq-main"}
+{"cmd": "gh pr create --base \"main\"", "expect": "pass", "why": "pass-create-base-dq-main"}
+{"cmd": "gh pr create --base main&&echo", "expect": "pass", "why": "pass-create-base-main-andand"}
+{"cmd": "gh pr create -B main&& echo", "expect": "pass", "why": "pass-create-B-main-andand"}
+{"cmd": "gh pr create \\\n--base main", "expect": "pass", "why": "pass-create-bsnl-base-main"}
+{"cmd": "gh pr edit 5 --base main", "expect": "pass", "why": "pass-edit-base-main"}
+{"cmd": "gh pr edit 5 -B main", "expect": "pass", "why": "pass-edit-B-main"}
+{"cmd": "gh pr edit 3 --base 'main'", "expect": "pass", "why": "pass-edit-base-sq-main"}
 {"cmd": "gh pr create --base dev --title t", "expect": "pass", "why": "pass-create-base-dev"}
 {"cmd": "gh pr create --base mainline", "expect": "pass", "why": "pass-create-base-mainline"}
 {"cmd": "gh pr create\n--base main", "expect": "pass", "why": "pass-create-nl-base-main-two-commands"}
@@ -209,7 +209,7 @@
 {"cmd": "uv run pytest -q\ngit add -A\ngit commit -m 'x'\ngit push origin chore/y", "expect": "pass", "why": "ml-pass-pytest-add-commit-push-chore"}
 {"cmd": "gh pr comment 1 --body-file - <<EOF\nnever git push straight to\ndev\nEOF", "expect": "block", "why": "strict-fallback-heredoc-comment-push-dev"}
 {"cmd": "git commit -F - <<EOF\nBlock git push origin x\ninto dev\nEOF", "expect": "block", "why": "strict-fallback-heredoc-commit-push-dev"}
-{"cmd": "gh pr create --base dev --body-file - <<EOF\nuse -B main never\nEOF", "expect": "block", "why": "strict-fallback-heredoc-create-body-B-main"}
+{"cmd": "gh pr create --base dev --body-file - <<EOF\nuse -B main never\nEOF", "expect": "pass", "why": "pass-strict-fallback-heredoc-create-body-B-main"}
 {"cmd": "gh pr create --base dev --body \"$(cat <<'X'\ngit push then\ndev branch\nX\n)\"", "expect": "block", "why": "strict-fallback-heredoc-in-subst-body-was-pass"}
 {"cmd": "git push origin\rdev", "expect": "block", "why": "push-cr-before-dev"}
 {"cmd": "git -c \"a.b=c;d\" push origin dev", "expect": "block", "why": "cq-dq-semicolon-push-dev"}
@@ -684,3 +684,18 @@
 {"cmd": "touch .claude/bridge/retire/w1", "expect": "block", "why": "kit-retire-touch"}
 {"cmd": "echo x > .claude/bridge/retire/w1", "expect": "block", "why": "kit-retire-redirect"}
 {"cmd": "ls .claude/bridge/retire-log", "expect": "pass", "why": "kit-retire-log-read"}
+{"cmd": "cp /tmp/r /abs/path/.claude/bridge/retire/w1", "expect": "block", "why": "kit-retire-cp-abs"}
+{"cmd": "mv /tmp/r .claude/bridge/retire/w1", "expect": "block", "why": "kit-retire-mv"}
+{"cmd": "echo x > .claude/bridge/retire-log/w1.done", "expect": "block", "why": "kit-retire-log-forge"}
+{"cmd": "touch .claude/bridge/recycle/w1", "expect": "block", "why": "kit-recycle-touch"}
+{"cmd": "echo x > .claude/bridge/recycle/w1", "expect": "block", "why": "kit-recycle-redirect"}
+{"cmd": "ls .claude/bridge/recycle-log", "expect": "pass", "why": "kit-recycle-log-read"}
+{"cmd": "cat .claude/bridge/recycle-log/w1.refused", "expect": "pass", "why": "kit-recycle-log-cat"}
+{"cmd": "cp /tmp/r /abs/path/.claude/bridge/recycle/w1", "expect": "block", "why": "kit-recycle-cp-abs"}
+{"cmd": "mv /tmp/r .claude/bridge/recycle/w1", "expect": "block", "why": "kit-recycle-mv"}
+{"cmd": "echo x > .claude/bridge/recycle-log/w1.done", "expect": "block", "why": "kit-recycle-log-forge"}
+{"cmd": "echo feat/x > /repo/cc-worker-base/w1", "expect": "block", "why": "kit-worker-base-redirect"}
+{"cmd": "tee /repo/cc-worker-base/w1", "expect": "block", "why": "kit-worker-base-tee"}
+{"cmd": "cat /repo/cc-worker-base/w1", "expect": "pass", "why": "kit-worker-base-read"}
+{"cmd": "cd .claude/bridge; touch retire/w1", "expect": "block", "why": "kit-gap-retire-relative-after-cd", "known_gap": "a path relative to a cd into .claude/bridge never names bridge/retire, so the guard's path match misses it"}
+{"cmd": "cd .claude/bridge; touch spawn/w1", "expect": "block", "why": "kit-gap-spawn-relative-after-cd", "known_gap": "a path relative to a cd into .claude/bridge never names bridge/spawn, so the guard's path match misses it"}

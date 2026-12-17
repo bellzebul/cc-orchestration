@@ -3,7 +3,7 @@
 #   bash scripts/guard-selftest.sh
 # Feeds probe commands to .claude/hooks/bash-guard.sh as PreToolUse payloads (nothing is executed) and
 # pushes probe refs through the installed pre-push hook. Exit 0 = every probe got the expected verdict.
-# The full regression battery (~670 probes) lives in the cc-orchestration kit: tests/run-battery.sh.
+# The full regression battery (~700 probes) lives in the cc-orchestration kit: tests/run-battery.sh.
 set -uo pipefail
 repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)
 guard="$repo/.claude/hooks/bash-guard.sh"
@@ -44,8 +44,12 @@ probe block feat/x "uv lock --upgrade"
 probe block feat/x "npm update"
 probe pass  feat/x "gh pr create --base @@BASE@@ --title t --body-file /tmp/b"
 if [ "$release" != "__cc_no_release_branch__" ]; then
-  probe block feat/x "gh pr create --base $release --title t --body-file /tmp/b"
+  probe pass feat/x "gh pr create --base $release --title t --body-file /tmp/b"   # opening a PR moves nothing; merging is human-only
 fi
+probe block feat/x "touch .claude/bridge/spawn/w1"
+probe block feat/x "touch .claude/bridge/retire/w1"
+probe block feat/x "touch .claude/bridge/recycle/w1"
+probe pass  feat/x "ls .claude/bridge/recycle-log"
 
 # pre-push hook: the installed (sealed) copy refuses protected refs on the resolved remote ref
 hooks=$(git -C "$repo" config --get core.hooksPath || true)

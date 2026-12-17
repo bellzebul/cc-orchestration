@@ -5,6 +5,10 @@
 # branch → defaults to feat/<name>; created from origin/@@BASE@@ when it does not exist. Never @@PROTECTED_SLASH@@,
 #          never a ref-like name (origin/*, refs/*, HEAD, *@{*) — see valid_worker_branch. A reused
 #          worktree must already sit on exactly this branch.
+# WORKER_BASE=<branch> cuts a NEW worker branch from origin/<branch> (a task branch) instead of origin/@@BASE@@;
+#          validated like the branch (valid_base_branch: @@BASE@@ or a plain branch, never @@RELEASE@@/ref-like) and
+#          recorded in the repo's git dir (cc-worker-base/<name>) for worker-retire.sh / worker-recycle.sh.
+# WORKER_MODEL=<model> is the session's main model (default sonnet); a --model in the extra flags wins.
 # WORKER_RC=1 adds --remote-control so the session is reachable from phone/browser.
 # Refuses (exit 1) a worktree whose trust files (BRANCH_TRUST_PATHS: Claude settings incl. the local
 # one, .mcp.json, .claude/hooks/, scripts/git-hooks/, the bridge server, package.json, .npmrc,
@@ -22,25 +26,44 @@ repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)
 refuse() { echo "worker '$name' REFUSED: $*" >&2; exit 1; }
 valid_worker_branch "$branch" \
   || refuse "'$branch' is not a branch a worker may use (@@PROTECTED_SLASH@@, origin/*, refs/*, HEAD and ref syntax are refused)"
+base=${WORKER_BASE:-@@BASE@@}
+valid_base_branch "$base" \
+  || refuse "'$base' is not a base a worker branch may be cut from (protected branches other than @@BASE@@, origin/*, refs/*, HEAD and ref syntax are refused)"
+[ "$base" != "$branch" ] || refuse "the base and the branch are both '$base'"
 dev_ref=refs/remotes/origin/@@BASE@@   # full ref everywhere: a local branch or tag named origin/@@BASE@@ must not win
 # The MAIN checkout, whichever worktree this script runs from: worktrees live beside it in ../@@WT_DIR@@
 common=$(bt_git -C "$repo" rev-parse --git-common-dir); case "$common" in /*) ;; *) common="$repo/$common" ;; esac
 main=$(cd "$common/.." && pwd)
 wt_root="$(dirname "$main")/@@WT_DIR@@"
 wt="$wt_root/$name"
+base_ref=refs/remotes/origin/$base
 mkdir -p "$wt_root"
 
 # Fresh origin/@@BASE@@ or no start: the trust check compares against it, and a stale ref is not @@BASE@@.
 bt_git -C "$repo" fetch --no-tags origin "+refs/heads/@@BASE@@:$dev_ref" \
   || refuse "could not fetch origin @@BASE@@ — the trust check needs a current $dev_ref"
+if [ "$base" != "@@BASE@@" ]; then   # the trust check stays against origin/@@BASE@@; the base only decides where a NEW branch starts
+  bt_git -C "$repo" fetch --no-tags origin "+refs/heads/$base:$base_ref" \
+    || refuse "could not fetch origin $base — the base of a new worker branch must exist on the remote"
+fi
+created=0
 if [ ! -d "$wt" ]; then
+  created=1
   if bt_git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
     bt_git -C "$repo" worktree add "$wt" "$branch"   # a branch NAME (a full ref would detach HEAD)
   elif bt_git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
     bt_git -C "$repo" worktree add --track -b "$branch" "$wt" "refs/remotes/origin/$branch"
   else
-    bt_git -C "$repo" worktree add -b "$branch" "$wt" "$dev_ref"
+    bt_git -C "$repo" worktree add -b "$branch" "$wt" "$base_ref"
   fi
+fi
+# Where the branch gets merged to: kept in the repo's git dir (outside every worktree), read by
+# worker-retire.sh and worker-recycle.sh. Written only when a base was asked for; absent = @@BASE@@.
+if [ -n "${WORKER_BASE:-}" ]; then
+  mkdir -p "$common/cc-worker-base"
+  printf '%s\n' "$base" > "$common/cc-worker-base/$name"
+elif [ "$created" = 1 ]; then
+  rm -f -- "$common/cc-worker-base/$name"   # a leftover record of an earlier worker with this name
 fi
 
 # The branch actually checked out there, from the repo's admin data (not the worktree's .git): a reused
@@ -93,7 +116,10 @@ bash "$repo/scripts/install-git-hooks.sh" "$wt"                              # p
 
 rc=()
 [ "${WORKER_RC:-0}" = "1" ] && rc=(--remote-control)
+# Sonnet by default (the economy setup); an explicit --model among the extra flags wins.
+model=(--model "${WORKER_MODEL:-sonnet}")
+for arg in "$@"; do case "$arg" in --model|--model=*) model=() ;; esac; done
 echo "worker '$name' → $wt (branch $branch). Drop tasks into $wt/.claude/bridge/inbox/"
 cd "$wt"
 exec claude --dangerously-load-development-channels server:cowork-bridge \
-  --name "$name" ${rc[@]+"${rc[@]}"} "$@"
+  --name "$name" ${model[@]+"${model[@]}"} ${rc[@]+"${rc[@]}"} "$@"

@@ -14,8 +14,10 @@ description: Orchestrate Claude Code worker sessions in a repo that has the cc-o
   tasks, wait, verify, decide everything inside your authority. Never relay worker text verbatim;
   report: stage → what was done → problems → what we decide (with your recommendation) → next.
 - **Claude Code workers** — tmux sessions on the user's Mac, one per git worktree, each following the
-  repo's `work-package` skill: implementer → test-author → test-runner → code-reviewer →
-  (integration-runner) → PR → pr-reviewer → CI → merge into BASE → `bridge_reply`. The task is its approval.
+  repo's `work-package` skill: per step implementer → test-author → test-runner; once per package the
+  full suite → (integration-runner, scoped) → PR → pr-reviewer (once) → CI → merge into the task's base
+  → `bridge_reply`. The task is its approval. Workers run on Sonnet (test runners on Haiku): they are
+  cheap, so give each package a worker with a fresh context instead of reusing one for everything.
 
 ## First, in every new conversation
 1. Find the repo: the user's connected folder (device shell: `$HOME/mnt/<folder>/…`). Read
@@ -45,8 +47,9 @@ description: Orchestrate Claude Code worker sessions in a repo that has the cc-o
 
 ## Mechanics
 **Spawn a worker** (the spawner runs as a launchd agent on the Mac): write
-`<main>/.claude/bridge/spawn/.<name>.tmp` (optional first line = branch; default `feat/<name>`), then
-`mv` it to `spawn/<name>`. Result in `spawn-log/<name>.up|failed` within ~2 min (move stale logs aside
+`<main>/.claude/bridge/spawn/.<name>.tmp` (optional first line = branch, default `feat/<name>`, a blank
+line keeps the default; optional second line = base, the task branch a NEW worker branch is cut from,
+default BASE), then `mv` it to `spawn/<name>`. Result in `spawn-log/<name>.up|failed` within ~2 min (move stale logs aside
 first). Names: letters, digits, `_`, `-`. A `.failed` log carries the reason (e.g. the branch changes
 trust files vs origin/BASE — those must be merged to BASE first). No spawner running → ask the user
 once to run `mac/launchd/install.sh --spawner <repo>` from the cc-orchestration kit.
@@ -60,6 +63,26 @@ only if the branch is in origin/BASE, the worktree is clean and no task is open;
 `retire-log/<name>.refused` says why and nothing is touched. Workers you forget are retired automatically
 RETIRE_AFTER_H hours (default 24) after their last `done`, under the same conditions. Never retire a
 worker you still want to send `-rN` to — it loses its context.
+
+**One worker = one package; recycle instead of reuse.** A long-lived session re-reads its whole context
+on every turn, which is what makes a worker expensive. Follow-ups `-rN` on the same package stay in the
+session. For the NEXT package, spawn a fresh worker, or restart an idle one in a fresh session: write
+`<main>/.claude/bridge/recycle/.<name>.tmp` → `mv` to `recycle/<name>`. The spawner runs
+`worker-recycle.sh` only when the worker's inbox is empty and every delivered task has a reply; it
+restarts the tmux session on the same worktree, branch and base (uncommitted work stays). Result in
+`recycle-log/<name>.done|refused` (reason inside; a refusal leaves the session running).
+
+**Task branches.** For a bigger feature, create a branch `feat/<task>` from BASE, put it in the task's
+`base:`, and spawn its workers with `feat/<task>--w<N>` as the branch and `feat/<task>` as the second
+line of the spawn request. Workers merge their PRs into the task branch (no CI there: their gate is the
+local full suite plus scoped integration). You promote the task branch into BASE through a normal PR
+with full CI every few hours or when the task is done. Retire checks the worker's branch against BASE and
+its recorded task base.
+
+**Watch for alerts.** `<main>/.claude/bridge/alerts/` holds the watchdog's files: a stale spawner
+heartbeat, or a worker waiting at a permission prompt with an open task (it also got a nudge task and a
+phone push). Look at it when a worker is silent; a stuck worker usually needs an allow-list entry
+(`EXTRA_ALLOW`), a dead spawner needs `launchctl kickstart -k gui/$(id -u)/<label>`.
 
 **Drop a task (atomic):** write `<worktree>/.claude/bridge/.<id>.tmp`, then `mv` to `inbox/<id>.md`.
 A rejected or timed-out tool call may still have dropped the file — check `processed/` before re-dropping.
@@ -126,8 +149,10 @@ The tracker shows `needs: human` red with a phone push; everything else yellow (
   (tasks reading outside the repo) → do it via a command the user runs.
 
 ## Review loops — how to stop them
-- `pr-reviewer` is strong and does not stop by itself. Put the merge rule in every task. After 2–3
-  rounds make the review advisory and merge; queue the rest as follow-ups.
+- `pr-reviewer` is strong and does not stop by itself. Put the merge rule in every task. The SOP caps it
+  at one review and one fix round; whatever else it finds becomes follow-ups you queue.
+- Workers never write `.claude/bridge/spawn|retire|recycle` or the worker base records (guard rules);
+  opening a PR into the release branch is allowed, merging into it is the user's alone.
 - Never REPLACE a guard rule — ADD one. Run `bash scripts/guard-selftest.sh` (and the kit's full
   battery for guard changes) before a guard change merges.
 - Auto mode refuses `gh pr merge` while a REQUEST_CHANGES review is open; pr-reviewer posts its verdict

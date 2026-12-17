@@ -31,6 +31,10 @@ _EXECUTABLE_SCRIPTS = (
     "scripts/worker.sh",
     "scripts/worker-up.sh",
     "scripts/worker-spawner.sh",
+    "scripts/worker-retire.sh",
+    "scripts/worker-recycle.sh",
+    "scripts/worker-watchdog.sh",
+    "scripts/lib/watchdog.sh",
     "scripts/install-git-hooks.sh",
     (_HOOKS_REL / "pre-push").as_posix(),
 )

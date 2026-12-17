@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Implements ONE approved, scoped change in this repo (code + wiring), following CLAUDE.md literally. Use for every non-trivial code change delegated by a work package. Do NOT use for writing tests (test-author), review (code-reviewer / pr-reviewer) or unapproved design decisions.
-model: opus
+model: sonnet
 color: green
 memory: project
 tools: Read, Edit, Write, Glob, Grep, Bash, WebFetch, WebSearch, Skill
@@ -30,3 +30,6 @@ Return, in this order:
 - Wiring proof: how the new code is reached.
 - Not covered / needs a decision.
 - Deviations from the standards, each as "I used X instead of Y because Z".
+
+Memory hygiene: keep your `MEMORY.md` under ~120 lines. When it nears that, consolidate it (merge
+duplicates, move detail into topic files it links) instead of appending.

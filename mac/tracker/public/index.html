@@ -87,6 +87,11 @@ main{padding:0 calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-
 .notice .mono{font-size:12px;color:var(--t3)}
 .list{list-style:none;margin:0;padding:16px 0 0;display:flex;flex-direction:column;gap:8px}
 .list li.grp{margin-top:10px}
+.fin>summary{cursor:pointer;padding:6px 2px;list-style:none}
+.fin>summary::-webkit-details-marker{display:none}
+.fin>summary::before{content:'▸ '}
+.fin[open]>summary::before{content:'▾ '}
+.fin .card{opacity:.6}
 .card{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"st st" "nm tm" "br br" "hd hd";column-gap:14px;width:100%;padding:14px 16px 16px;text-align:left;background:var(--s1);border:1px solid var(--line-subtle)}
 .card::after{content:"";position:absolute;inset:-1px;pointer-events:none}
 .card:active::after{background:var(--press)}
@@ -360,7 +365,7 @@ function setPart(id,html){if(S.parts[id]!==html){S.parts[id]=html;$(id).innerHTM
 function render(){
   var off=isOffline();S.offline=off;
   var list=S.sessions||[];
-  var c={waiting:0,idle:0,working:0,dead:0};list.forEach(function(s){c[s.state]++});
+  var c={waiting:0,idle:0,working:0,dead:0,external:0};list.forEach(function(s){if(!s.finished)c[s.state]++});
   var w=ORDER.filter(function(k){return c[k]})[0];
   var tone,ic,head,items=[],sub='';
   if(off){
@@ -368,6 +373,7 @@ function render(){
     sub=S.lastOk?'останнє оновлення <span data-agoc="'+S.lastOk+'">'+ago(Date.now()-S.lastOk)+'</span>':'даних ще не було';
   }else if(S.sessions===null){tone='neutral';ic='empty';head='Підключення…'}
   else if(!list.length){tone='neutral';ic='empty';head='Немає сесій';sub='Жоден агент не запущений'}
+  else if(!list.some(function(s){return !s.finished})){tone='neutral';ic='empty';head='Усі задачі завершені';sub=list.length+' '+pl(list.length,'воркер','воркери','воркерів')+' чекають прибирання'}
   else if(!c.waiting&&!c.idle&&!c.dead){tone='working';ic='working';head='Всі працюють';items=c.external?[['working',countText('working',c.working)],['external',countText('external',c.external)]].filter(function(it){return c[it[0]]}):[[null,c.working+' '+pl(c.working,'сесія','сесії','сесій')]]}
   else{
     tone=w==='dead'?'neutral':(w==='external'?'working':w);ic=w;head=countText(w,c[w]);
@@ -389,19 +395,21 @@ function render(){
 }
 function renderList(list,off){
   $('#notice').innerHTML=off&&list.length?'<div class="notice"><span class="cap">Останній відомий стан</span><span class="mono">'+clock(S.lastOk,true)+'</span></div>':'';
-  var prev=null;
-  $('#list').innerHTML=list.map(function(s){
+  var prev=null,active=list.filter(function(s){return !s.finished}),done=list.filter(function(s){return s.finished});
+  $('#list').innerHTML=active.map(function(s){
     var g=prev!==null&&prev!==s.state;prev=s.state;
     return '<li'+(g?' class="grp"':'')+'>'+card(s)+'</li>';
-  }).join('');
+  }).join('')+(done.length?'<li class="grp"><details class="fin"'+(S.finOpen?' open':'')+'><summary class="cap">Завершені · '+done.length+'</summary><ul class="list">'+
+    done.map(function(s){return '<li>'+card(s)+'</li>'}).join('')+'</ul></details></li>':'');
+  var fin=$('#list').querySelector('details.fin');if(fin)fin.addEventListener('toggle',function(){S.finOpen=fin.open});
   $('#empty').innerHTML=S.sessions&&!list.length&&!off?'<div class="empty"><div class="cap">Порожньо</div><p>Сесії Claude Code з’являться тут, щойно агент запуститься.</p></div>':'';
   tick();
 }
-function chip(st){return '<span class="chip" data-state="'+st+'">'+icon(st)+'<span>'+LABEL[st]+'</span></span>'}
+function chip(st,lbl){return '<span class="chip" data-state="'+st+'">'+icon(st)+'<span>'+(lbl||LABEL[st])+'</span></span>'}
 function timer(s){return '<span class="tm" data-state="'+s.state+'" data-since="'+esc(s.since)+'"></span>'}
 function card(s){
   return '<button class="card" type="button" data-id="'+esc(s.id)+'" data-state="'+s.state+'">'+
-    '<span class="st">'+chip(s.state)+'</span>'+
+    '<span class="st">'+chip(s.state,s.finished?'Готово':null)+'</span>'+
     '<span class="nm">'+esc(s.name||'без назви')+'</span>'+timer(s)+
     (s.branch?'<span class="br">'+esc(s.branch)+'</span>':'')+
     '<span class="hd">'+(s.headline?esc(s.headline):'<span class="nil">без опису</span>')+'</span>'+

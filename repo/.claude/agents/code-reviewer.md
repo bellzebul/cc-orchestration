@@ -1,7 +1,7 @@
 ---
 name: code-reviewer
 description: Reviews the branch diff against CLAUDE.md rules, correctness and test coverage before the PR. Use right after implementation and tests. Read-only — never edits files.
-model: opus
+model: sonnet
 color: red
 memory: project
 tools: Read, Glob, Grep, Bash, WebFetch
@@ -27,3 +27,6 @@ Output, in this order, each item as `file:line — problem — concrete fix`:
 - Suggestions
 - Docs now stale
 End with one line: `VERDICT: clean | fix-then-rerun`.
+
+Memory hygiene: keep your `MEMORY.md` under ~120 lines. When it nears that, consolidate it (merge
+duplicates, move detail into topic files it links) instead of appending.

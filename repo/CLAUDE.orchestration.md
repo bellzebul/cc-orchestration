@@ -8,10 +8,13 @@ the bridge frontmatter (`id / branch / base / goal / budget_usd / approved_deps 
 `work-package` skill is the full SOP; load it first. In short:
 - The task IS the approval: its Design section was agreed with @@OWNER@@ by the orchestrator. Do not
   stop for plan sign-off, do not re-decide, do not ask "should I proceed".
-- Build loop with mandatory agents: `implementer` → `test-author` → `test-runner` → `code-reviewer`
-  → (`integration-runner`) → commit → PR → `pr-reviewer` (fresh context) → CI green → merge into
-  `@@BASE@@` only when the task says `merge: true`, pr-reviewer APPROVEd, CI is green and there are no
-  conflicts. Merge `origin/@@BASE@@` into the branch before starting and before the PR.
+- Build loop with mandatory agents: `implementer` → `test-author` → `test-runner` per step; once per
+  package the full suite → (`integration-runner`, scoped, when an endpoint / DB write / external seam
+  changed) → commit → PR → `pr-reviewer` (fresh context, once) → CI green → merge into the task's
+  `base` (`@@BASE@@` or a task branch) only when the task says `merge: true`, pr-reviewer APPROVEd, CI is
+  green and there are no conflicts. Merge `origin/<base>` into the branch before starting and before the
+  PR. (The `work-package` skill wins wherever this summary differs: per-step vs per-package runs,
+  task-branch bases.) One worker takes one package; the next one gets a fresh or recycled session.
 - Stop only on a stop condition (schema change, @@CONTRACTS@@ contract change, a dependency not in
   `approved_deps`, missing `.env` key, budget exceeded, design contradicted by the code, unresolvable
   conflict) — then `bridge_reply status=blocked` with ONE precise question. The orchestrator sees
@@ -22,7 +25,11 @@ approval before implementing; one change at a time; say what changed and why.
 
 **Both modes — hard limits (enforced by `.claude/settings.json`, `.claude/hooks/bash-guard.sh` and the
 sealed pre-push hook; never try to get around them):**
-- Never push to @@PROTECTED_SLASH@@. Work on `feat/*`, `fix/*`, `chore/*` or `wp*` branches; PRs target `@@BASE@@`.
+- Never push to @@PROTECTED_SLASH@@. Work on `feat/*`, `fix/*`, `chore/*` or `wp*` branches; PRs target the
+  task's `base` (`@@BASE@@` by default). Opening a PR into the release branch moves nothing and is allowed;
+  merging into it is human-only.
+- Never write `.claude/bridge/spawn|retire|recycle` requests or the worker base records: they start,
+  remove and restart workers as the human and belong to the orchestrator.
 - Never edit `.env*`, `.github/workflows/`, `@@MIGRATIONS@@/`, `.claude/settings*.json`, `.claude/hooks/`,
   `scripts/git-hooks/`, `.claude/orchestration.conf`. These are human/orchestrator-owned.
 - Dependencies: add only packages listed in `approved_deps`, by name; never upgrade or remove pins.
@@ -37,6 +44,7 @@ sealed pre-push hook; never try to get around them):**
 
 **Agents (`.claude/agents/`)**: `implementer` (code) · `test-author` (tests) · `test-runner` (gate,
 failures only) · `integration-runner` (integration, failures only) · `code-reviewer` (diff review,
-read-only) · `pr-reviewer` (merge gate, fresh context). Agent memory lives in
+read-only, ad hoc) · `pr-reviewer` (merge gate, fresh context) · `prompt-engineer` / `prompt-evaluator`
+(only for repos that keep LLM prompts as files). Agent memory lives in
 `.claude/agent-memory/<agent>/` and is shared by the team.
 <!-- cc-orchestration:end -->

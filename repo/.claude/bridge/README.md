@@ -7,7 +7,7 @@ tool, which writes `outbox/<id>.md`. Runtime folders are per worktree and never 
 
 Start a worker (one per worktree): `scripts/worker.sh <name> [branch]` — or let the orchestrator do it:
 with `scripts/worker-spawner.sh` running on the Mac (a launchd agent from the cc-orchestration `mac/` kit, or one terminal kept open), a file dropped into
-`<its checkout>/.claude/bridge/spawn/<name>` (optional first line = branch) starts the worker detached in
+`<its checkout>/.claude/bridge/spawn/<name>` (optional first line = branch, optional second line = base) starts the worker detached in
 tmux (`scripts/worker-up.sh`: walks the start-up dialogs, attach with `tmux attach -t cc-<name>`); the
 result lands in `.claude/bridge/spawn-log/<name>.up|failed`.
 - **Write requests atomically:** write `spawn/.<name>.tmp`, then `mv` it to `spawn/<name>`. The spawner
@@ -30,6 +30,34 @@ result lands in `.claude/bridge/spawn-log/<name>.up|failed`.
   is refused. Bridge deps: `node_modules` and `package-lock.json` are removed before the check and
   reinstalled into an empty dir with `npm install --prefix <wt>/.claude/bridge --workspaces=false
   --ignore-scripts --no-package-lock`.
+- **Task branches (base).** A task (feature/epic) can have its own branch `feat/<task>`; its workers sit on
+  `feat/<task>--w<N>` and the task file's `base:` is the task branch. The second line of a spawn request
+  names that base: a NEW worker branch is cut from `origin/<base>` (default `@@BASE@@`; a blank first line
+  keeps the default branch name `feat/<name>`). Base and branch share one validation (`valid_base_branch`:
+  `@@BASE@@` or a plain branch; never a protected branch, `origin/*`, `refs/*`, `HEAD`, ref syntax); the
+  spawner rejects a bad one. The trust check still compares against `origin/@@BASE@@`. The base is
+  recorded in the repo's git dir (`<git dir>/cc-worker-base/<name>`, outside every worktree) for retire
+  and recycle; only the orchestrator may write it (the bash guard refuses workers).
+- **Models.** The worker's main session runs `--model sonnet` unless `WORKER_MODEL` (spawner/`worker-up.sh`
+  environment, carried through tmux) or a `--model` among `worker.sh`'s extra flags says otherwise.
+  `implementer`, `test-author` and `code-reviewer` are `sonnet`, `test-runner` and `integration-runner`
+  are `haiku`; `pr-reviewer` stays `opus`.
+- **One worker = one package.** Follow-ups `-rN` on the same package stay in the session; the next package
+  gets a fresh worker or a **recycle**: a file dropped into `.claude/bridge/recycle/<name>` (written
+  atomically, like a spawn request) makes the spawner run `scripts/worker-recycle.sh <name>`: only when
+  `inbox/` is empty and EVERY task in `processed/` has an `outbox/` reply (checked again right before
+  the session is closed), it kills tmux `cc-<name>` and restarts it through `worker-up.sh` on the same
+  worktree and branch (same trust check, same base) — a fresh session; uncommitted work stays. Result:
+  `recycle-log/<name>.done|refused` with the reason. Only the orchestrator writes `recycle/`.
+- **Retire.** A file dropped into `.claude/bridge/retire/<name>` (written atomically) makes the spawner run
+  `scripts/worker-retire.sh <name>`: it closes tmux `cc-<name>`, removes the worktree and deletes the local
+  branch — ONLY when the worktree is a real directory (a symlink is refused) and unlocked, the branch tip
+  is already in a freshly fetched `origin/@@BASE@@` or in `origin/<base>` (the recorded task branch), `git
+  status` is clean (ignored files and the env-file copies do not count) and the bridge is idle (checked
+  again right before the session is closed). Otherwise nothing is touched. Result:
+  `retire-log/<name>.done|refused`. The spawner also sweeps every 30 min: a worker whose newest reply is
+  `done`, older than `RETIRE_AFTER_H` hours (0 = off), is retired the same way (silently skipped while any
+  condition fails).
 - **Project deps are the worker's job:** `worker.sh` installs nothing from the branch. A worker runs the
   repo's install command (`@@INSTALL_CMD@@`, see CLAUDE.md) first, before any test.
 - **`WORKER_RC=1`** (in the environment of `worker-spawner.sh` / `worker-up.sh` / `worker.sh`) starts
@@ -93,6 +121,44 @@ at: 2026-10-16T10:59:46.678Z
 - any other blocked/failed reply → shown yellow ("→ Cowork"), with no push.
 
 One reply per id. A follow-up task gets a new id (`<id>-r2`); never send a second reply to the old one.
+
+## Watchdog — dead spawner, stuck worker
+
+Two things cost hours: the spawner dying silently, and a worker sitting at a permission prompt with an
+open task. Code: `scripts/lib/watchdog.sh`, `scripts/worker-watchdog.sh`; tests: the kit's
+`tests/reference/test_worker_watchdog.py`.
+
+- **Heartbeat.** The spawner touches `spawn-log/.heartbeat` on every loop and before each spawn / retire /
+  recycle / sweep call. `scripts/worker-watchdog.sh heartbeat` reports it stale (older than
+  `WATCHDOG_HEARTBEAT_MAX_S`, default 600 s — one spawn can take minutes — or missing): it writes
+  `alerts/spawner-<ts>.md`, pushes to the phone and exits 1. A dead spawner cannot check itself, so run the
+  script from something that is not the spawner (see "Setup" below).
+- **Idle-worker detector.** Every `WATCHDOG_EVERY_S` (default 300 s; 0 = off) the spawner runs it over the
+  worker worktrees. A worker is flagged when ALL hold: a task in `processed/` has no `outbox/` reply
+  (`*-nudge` ids do not count); no file in the worktree changed for `WATCHDOG_IDLE_MIN` (20) min — `.git`,
+  `node_modules`, caches and `.claude/bridge` are ignored; and the tmux pane `cc-<name>` shows a
+  permission/confirm prompt in its last 15 lines (`Do you want to`, `❯ 1. Yes`, `Esc to cancel`, `(y/n)`, …).
+  Then it writes `alerts/<worker>-<ts>.md` (last 30 pane lines), drops `inbox/<id>-nudge.md` into that
+  worker's inbox and pushes. At most one alert+nudge per task per `WATCHDOG_NUDGE_GAP_S` (1800 s).
+  A nudge is a normal task to the session, so the Stop hook asks for one `bridge_reply` for it; the nudge
+  text tells the worker to answer `done` / `ack`. It never kills or restarts a session.
+- **Phone push.** Same ntfy topic as the agent tracker (`$CC_TRACKER_DIR/ntfy-topic`, default
+  `~/cc-orchestration/mac/tracker/ntfy-topic`, or `NTFY_TOPIC`; `NTFY=0` disables; `NTFY_SERVER`
+  overrides). If the topic file is missing the push is skipped and only the alert file is written —
+  **gap:** then nobody is paged; the alert files in `.claude/bridge/alerts/` are the only trace. The topic
+  is sent over stdin, never argv or logs.
+- **Alerts** are runtime files (gitignored); a worker alert holds the last 30 pane lines, which may contain
+  anything a tool printed, so do not share them. Delete an old `alerts/` entry once handled; throttle
+  state lives in `alerts/.state/`.
+
+**Setup.** The spawner picks new code up only after a restart: `launchctl kickstart -k
+gui/$(id -u)/<label>` (the label is in `launchctl list | grep cc-spawner`).
+
+The independent heartbeat check (a dead spawner cannot alert on itself) is installed for you by the kit's
+`mac/launchd/install.sh --spawner <repo>`: a `cc-watchdog` agent runs
+`scripts/worker-watchdog.sh heartbeat` every 5 minutes. Without the kit's launchd agents, run that
+command from cron or a launchd `StartInterval` job yourself. A missing heartbeat counts as stale, so a
+spawner that was never started alerts on the first tick.
 
 ## Guarantees
 - Delivery: the server claims a task (moves it to `processed/`) before pushing it, so a crash

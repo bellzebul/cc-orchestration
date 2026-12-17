@@ -221,6 +221,46 @@ def test_valid_worker_branch_rejects_protected_and_ref_like_names(
 
 
 # ─────────────────────────────────────────────
+# valid_base_branch
+# ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("base", ["dev", "feat/task", "chore/a.b-c", "fix_1"])
+def test_valid_base_branch_allows_dev_and_a_plain_task_branch(
+    base: str, git_env: dict[str, str]
+) -> None:
+    result = _bash_lib('valid_base_branch "$1"', [base], git_env)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "main",
+        "HEAD",
+        "origin/dev",
+        "origin/feat/x",
+        "refs/heads/x",
+        "a@{1}",
+        "a..b",
+        "-x",
+        "x;y",
+        "",
+    ],
+)
+def test_valid_base_branch_rejects_main_and_ref_like_names(
+    base: str, git_env: dict[str, str]
+) -> None:
+    result = _bash_lib('valid_base_branch "$1"', [base], git_env)
+    assert result.returncode == 1, f"{base!r} accepted"
+
+
+def test_valid_base_branch_rejects_a_missing_argument(git_env: dict[str, str]) -> None:
+    result = _bash_lib("valid_base_branch", [], git_env)
+    assert result.returncode == 1
+
+
+# ─────────────────────────────────────────────
 # check_branch_trust
 # ─────────────────────────────────────────────
 
@@ -956,12 +996,261 @@ def test_worker_refuses_when_the_dev_fetch_fails(worker_flow: WorkerFlow) -> Non
 
 
 # ─────────────────────────────────────────────
+# worker.sh: model default and WORKER_BASE
+# ─────────────────────────────────────────────
+
+# Records the argv claude was started with (one arg per line), keyed by the worktree's directory name.
+_STUB_CLAUDE_ARGV = (
+    '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STUB_LOG_DIR/claude-$(basename "$(pwd)").argv"\n'
+    'echo "STUB-CLAUDE started in $(pwd -P)"\n'
+)
+_TASK_BRANCH = "feat/task"
+_TASK_FILE = "task-work.txt"
+
+
+@dataclass
+class WorkerBaseFlow:
+    main: Path
+    wt_root: Path
+    env: dict[str, str]
+    results: dict[str, subprocess.CompletedProcess[str]]
+    log_dir: Path
+    run: Callable[..., subprocess.CompletedProcess[str]]
+
+    def argv(self, name: str) -> list[str]:
+        return (self.log_dir / f"claude-{name}.argv").read_text().splitlines()
+
+    def record(self, name: str) -> Path:
+        return self.main / ".git" / "cc-worker-base" / name
+
+
+@pytest.fixture(scope="module")
+def worker_base_flow(
+    tmp_path_factory: pytest.TempPathFactory, git_env: dict[str, str]
+) -> WorkerBaseFlow:
+    root = tmp_path_factory.mktemp("workerbase")
+    stubs = root / "bin"
+    stubs.mkdir()
+    for name, body in (
+        ("claude", _STUB_CLAUDE_ARGV),
+        ("npm", _STUB_NPM),
+        ("gh", _STUB_GH),
+    ):
+        (stubs / name).write_text(body)
+        (stubs / name).chmod(0o755)
+    env = {
+        **git_env,
+        "PATH": f"{stubs}{os.pathsep}{git_env.get('PATH', '')}",
+        "STUB_LOG_DIR": str(root),
+    }
+    origin = _make_origin(
+        root,
+        env,
+        extra={
+            Path("scripts") / _WORKER.name: _WORKER,
+            Path("scripts") / _INSTALLER.name: _INSTALLER,
+            Path("scripts", "lib") / _TRUST_LIB.name: _TRUST_LIB,
+        },
+    )
+    seed = root / "seed"
+    _git(["checkout", "-q", "-b", _TASK_BRANCH], env, seed)
+    _write(seed, Path(_TASK_FILE), "task\n")
+    _git(["add", "-A"], env, seed)
+    _git(["commit", "-q", "-m", "task work"], env, seed)
+    _git(["push", "-q", str(origin), _TASK_BRANCH], env, seed)
+    main = root / "main"
+    _git(["clone", "-q", "-b", "dev", str(origin), str(main)], env, root)
+    (main / ".env").write_text("K=V\n")
+
+    def run(
+        *args: str, extra_env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(main / "scripts" / _WORKER.name), *args],
+            cwd=main,
+            env={**env, **(extra_env or {})},
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT_S,
+        )
+
+    results = {
+        "model-default": run("m1"),
+        "model-env": run("m2", extra_env={"WORKER_MODEL": "opus"}),
+        "model-empty-env": run("m3", extra_env={"WORKER_MODEL": ""}),
+        "model-flag": run(
+            "m4", "feat/m4", "--model", "haiku", extra_env={"WORKER_MODEL": "opus"}
+        ),
+        "model-flag-eq": run("m5", "feat/m5", "--model=haiku"),
+        "base-new": run("b1", extra_env={"WORKER_BASE": _TASK_BRANCH}),
+        "no-base": run("b2"),
+        "base-main": run("b3", extra_env={"WORKER_BASE": "main"}),
+        "base-ref-like": run("b4", extra_env={"WORKER_BASE": "origin/dev"}),
+        "base-is-branch": run(
+            "b5", _TASK_BRANCH, extra_env={"WORKER_BASE": _TASK_BRANCH}
+        ),
+        "base-missing": run("b6", extra_env={"WORKER_BASE": "feat/missing"}),
+        "base-dev": run("b7", extra_env={"WORKER_BASE": "dev"}),
+    }
+    return WorkerBaseFlow(
+        main=main,
+        wt_root=root / "app-wt",
+        env=env,
+        results=results,
+        log_dir=root,
+        run=run,
+    )
+
+
+def test_worker_starts_claude_on_sonnet_by_default(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    _assert_started_in(
+        worker_base_flow.results["model-default"], worker_base_flow.wt_root / "m1"
+    )
+    argv = worker_base_flow.argv("m1")
+    assert argv.count("--model") == 1, argv
+    assert argv[argv.index("--model") + 1] == "sonnet", argv
+
+
+def test_worker_model_env_overrides_the_default(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    assert worker_base_flow.results["model-env"].returncode == 0
+    argv = worker_base_flow.argv("m2")
+    assert argv.count("--model") == 1, argv
+    assert argv[argv.index("--model") + 1] == "opus", argv
+
+
+def test_worker_empty_model_env_falls_back_to_sonnet(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    # worker-up.sh passes WORKER_MODEL="" through tmux -e when the spawner has none set.
+    assert worker_base_flow.results["model-empty-env"].returncode == 0
+    argv = worker_base_flow.argv("m3")
+    assert argv[argv.index("--model") + 1] == "sonnet", argv
+
+
+def test_worker_explicit_model_flag_wins_over_env_and_default(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    assert worker_base_flow.results["model-flag"].returncode == 0
+    argv = worker_base_flow.argv("m4")
+    assert argv.count("--model") == 1, argv
+    assert argv[argv.index("--model") + 1] == "haiku", argv
+
+
+def test_worker_explicit_model_equals_flag_suppresses_the_default(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    assert worker_base_flow.results["model-flag-eq"].returncode == 0
+    argv = worker_base_flow.argv("m5")
+    assert "--model=haiku" in argv, argv
+    assert "--model" not in argv, argv
+    assert "sonnet" not in argv, argv
+
+
+def test_worker_cuts_a_new_branch_from_the_requested_base_and_records_it(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    flow = worker_base_flow
+    _assert_started_in(flow.results["base-new"], flow.wt_root / "b1")
+    assert (flow.wt_root / "b1" / _TASK_FILE).is_file(), (
+        "the branch was not cut from the base"
+    )
+    assert flow.record("b1").read_text() == f"{_TASK_BRANCH}\n"
+
+
+def test_worker_without_a_base_cuts_from_dev_and_records_nothing(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    flow = worker_base_flow
+    _assert_started_in(flow.results["no-base"], flow.wt_root / "b2")
+    assert not (flow.wt_root / "b2" / _TASK_FILE).exists()
+    assert not flow.record("b2").exists()
+
+
+def _plant_record(flow: WorkerBaseFlow, name: str, body: str) -> None:
+    flow.record(name).parent.mkdir(parents=True, exist_ok=True)
+    flow.record(name).write_text(body)
+
+
+def test_worker_cutting_a_new_worktree_without_a_base_deletes_a_leftover_record(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    flow = worker_base_flow
+    _plant_record(flow, "l1", "feat/stale\n")
+
+    result = flow.run("l1")
+
+    _assert_started_in(result, flow.wt_root / "l1")
+    assert not flow.record("l1").exists()
+
+
+def test_worker_reusing_a_worktree_without_a_base_leaves_the_record_alone(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    flow = worker_base_flow
+    _assert_started_in(
+        flow.run("l2", extra_env={"WORKER_BASE": _TASK_BRANCH}), flow.wt_root / "l2"
+    )
+    assert flow.record("l2").read_text() == f"{_TASK_BRANCH}\n"
+
+    result = flow.run("l2")  # the worktree exists now; no WORKER_BASE
+
+    _assert_started_in(result, flow.wt_root / "l2")
+    assert flow.record("l2").read_text() == f"{_TASK_BRANCH}\n"
+
+
+def test_worker_with_a_base_rewrites_the_record_for_new_and_reused_worktrees(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    flow = worker_base_flow
+    env = {"WORKER_BASE": _TASK_BRANCH}
+    _plant_record(flow, "l3", "feat/stale\n")
+    _assert_started_in(flow.run("l3", extra_env=env), flow.wt_root / "l3")
+    assert flow.record("l3").read_text() == f"{_TASK_BRANCH}\n"
+
+    _plant_record(flow, "l3", "feat/stale\n")
+    _assert_started_in(flow.run("l3", extra_env=env), flow.wt_root / "l3")
+    assert flow.record("l3").read_text() == f"{_TASK_BRANCH}\n"
+
+
+def test_worker_with_base_dev_is_cut_from_dev_and_records_it(
+    worker_base_flow: WorkerBaseFlow,
+) -> None:
+    flow = worker_base_flow
+    _assert_started_in(flow.results["base-dev"], flow.wt_root / "b7")
+    assert not (flow.wt_root / "b7" / _TASK_FILE).exists()
+    assert flow.record("b7").read_text() == "dev\n"
+
+
+@pytest.mark.parametrize(
+    ("case", "name", "reason"),
+    [
+        ("base-main", "b3", "is not a base a worker branch may be cut from"),
+        ("base-ref-like", "b4", "is not a base a worker branch may be cut from"),
+        ("base-is-branch", "b5", "the base and the branch are both"),
+        ("base-missing", "b6", "could not fetch origin feat/missing"),
+    ],
+)
+def test_worker_refuses_a_bad_base_and_creates_nothing(
+    case: str, name: str, reason: str, worker_base_flow: WorkerBaseFlow
+) -> None:
+    flow = worker_base_flow
+    _assert_worker_refused(flow.results[case], reason)
+    assert not (flow.wt_root / name).exists()
+    assert not flow.record(name).exists()
+
+
+# ─────────────────────────────────────────────
 # worker-spawner.sh with a stubbed worker-up.sh
 # ─────────────────────────────────────────────
 
 # `bad` fails, `slow` signals that it started then blocks until the test releases it (deterministic:
 # no sleeps to race against), anything else comes up.
 _STUB_WORKER_UP = """#!/usr/bin/env bash
+printf '%s|%s|%s|%s\\n' "$#" "$1" "${2-}" "${3-}" >> "$STUB_DIR/up.log"
 case "$1" in
   bad)  echo "worker 'bad' REFUSED: branch changes trust files" >&2; exit 1 ;;
   slow) : > "$STUB_DIR/slow.started"
@@ -1006,6 +1295,7 @@ def _run_spawner(
     (repo / "scripts" / "lib").mkdir(parents=True)
     shutil.copy2(_SPAWNER, repo / "scripts" / _SPAWNER.name)
     shutil.copy2(_TRUST_LIB, repo / "scripts" / "lib" / _TRUST_LIB.name)
+    shutil.copy2(_LIB_DIR / "watchdog.sh", repo / "scripts" / "lib" / "watchdog.sh")  # the spawner sources it
     (repo / "scripts" / "worker-up.sh").write_text(_STUB_WORKER_UP)
     spawn = repo / ".claude" / "bridge" / "spawn"
     log = repo / ".claude" / "bridge" / "spawn-log"
@@ -1140,3 +1430,76 @@ def test_spawner_requeue_never_clobbers_a_newer_request(
     # The claimed request is kept, not lost.
     assert (run.log / "slow.starting").read_text() == _SLOW_BRANCH
     assert "could not requeue slow" in run.output, run.output
+
+
+# ─────────────────────────────────────────────
+# worker-spawner.sh: the base line of a spawn request
+# ─────────────────────────────────────────────
+
+
+@pytest.fixture(scope="module")
+def spawner_base_run(
+    tmp_path_factory: pytest.TempPathFactory, git_env: dict[str, str]
+) -> SpawnerRun:
+    return _run_spawner(
+        tmp_path_factory.mktemp("spawner-base"),
+        git_env,
+        {
+            "both": "feat/b\nfeat/task\n",  # branch + base: both reach worker-up.sh
+            "baseonly": "\nfeat/task\n",  # blank first line keeps the default branch
+            "branchonly": "feat/c\n",  # no second line: no third argument
+            "baddev": "feat/d\ndev\n",  # dev is a valid base
+            "badmain": "feat/e\nmain\n",  # main is never a base: rejected
+            "badref": "feat/f\norigin/dev\n",  # ref-like base: rejected
+            "badsyntax": "feat/g\nx;y\n",  # shell syntax in the base: rejected
+            "slow": _SLOW_BRANCH,
+        },
+    )
+
+
+def _up_calls(run: SpawnerRun) -> dict[str, str]:
+    """name -> 'argc|branch|base' for every worker-up.sh call the stub logged."""
+    stub_dir = run.log.parents[3] / "stub"
+    calls = {}
+    for line in (stub_dir / "up.log").read_text().splitlines():
+        argc, name, branch, base = line.split("|")
+        calls[name] = f"{argc}|{branch}|{base}"
+    return calls
+
+
+def test_spawner_passes_a_valid_base_as_the_third_argument(
+    spawner_base_run: SpawnerRun,
+) -> None:
+    calls = _up_calls(spawner_base_run)
+    assert calls["both"] == "3|feat/b|feat/task"
+    assert calls["baddev"] == "3|feat/d|dev"
+    assert (spawner_base_run.log / "both.up").is_file()
+
+
+def test_spawner_keeps_the_default_branch_for_a_blank_first_line_with_a_base(
+    spawner_base_run: SpawnerRun,
+) -> None:
+    assert _up_calls(spawner_base_run)["baseonly"] == "3||feat/task"
+
+
+def test_spawner_passes_no_third_argument_without_a_base_line(
+    spawner_base_run: SpawnerRun,
+) -> None:
+    assert _up_calls(spawner_base_run)["branchonly"] == "2|feat/c|"
+
+
+def test_spawner_rejects_an_invalid_base_like_an_invalid_branch(
+    spawner_base_run: SpawnerRun,
+) -> None:
+    run = spawner_base_run
+    calls = _up_calls(run)
+    for name in ("badmain", "badref", "badsyntax"):
+        assert name not in calls, name
+        assert not (run.spawn / name).exists(), name
+        assert not (run.log / f"{name}.starting").exists(), name
+        assert not (run.log / f"{name}.up").exists(), name
+    rejected = sorted(p.read_text() for p in run.log.glob("rejected.*"))
+    assert rejected == sorted(
+        ["feat/e\nmain\n", "feat/f\norigin/dev\n", "feat/g\nx;y\n"]
+    ), rejected
+    assert run.output.count("REJECTED") == 3, run.output

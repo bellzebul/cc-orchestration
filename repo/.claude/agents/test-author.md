@@ -1,7 +1,7 @@
 ---
 name: test-author
 description: MANDATORY after any implementation step. Decides the test layer and writes the tests for a change someone else implemented. Never weakens or deletes an existing test. Use before test-runner.
-model: opus
+model: sonnet
 color: cyan
 memory: project
 tools: Read, Edit, Write, Glob, Grep, Bash, Skill
@@ -27,3 +27,6 @@ Return:
 - Tests added (path::name — one line on the behaviour it pins).
 - Existing tests changed (path::name — why).
 - Intentionally not tested (and why), and anything that needs a baseline re-record.
+
+Memory hygiene: keep your `MEMORY.md` under ~120 lines. When it nears that, consolidate it (merge
+duplicates, move detail into topic files it links) instead of appending.

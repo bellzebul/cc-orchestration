@@ -1,7 +1,7 @@
 ---
 name: integration-runner
 description: Runs the repo's integration suite and reports failures compactly. Use when a work package touched an endpoint, DB writes or an external seam, and before merging. Run-only — never edits code, scenarios or baselines.
-model: sonnet
+model: haiku
 color: orange
 tools: Read, Glob, Grep, Bash
 ---

@@ -78,6 +78,28 @@ Phone: ntfy app → subscribe to the topic; open the `http://<mac>.local:7777/?k
 4. Cleanup (user runs; deletions are theirs):
    `tmux kill-session -t cc-e2e; git -C <repo> worktree remove --force <wt-root>/e2e; git -C <repo> branch -D feat/e2e`
 
+## Gotchas (each one was hit once; do not rediscover)
+- Claude Code reads hooks and settings at session START: restart sessions after changing them, and `/mcp`
+  reconnect after a `server.mjs` change. The spawner is a running bash script: restart it
+  (`launchctl kickstart -k gui/$(id -u)/<label>`) after its scripts change.
+- The auto-mode classifier refuses: merging under an open REQUEST_CHANGES review (the reviewer posts a
+  `VERDICT:` comment instead), channel tasks that read outside the repo (e.g. `~/.claude`), and writes
+  outside the repo. Do those with a command the user runs.
+- Workers push only `feat/*|chore/*|fix/*|wp*`; commit with `git commit -F <file>`. The bash guard scans
+  the WHOLE command line, so a commit message or heredoc that names a protected branch, a `.env` write or
+  `bridge/spawn|retire|recycle` is blocked: put such text in a file with the editor tool.
+- Never REPLACE a guard rule — ADD one, and run the kit's `tests/run-battery.sh` first.
+- launchd jobs: `~/Documents` is TCC-protected (add `/bin/bash` to Full Disk Access once); the PATH is
+  minimal (the installer writes one); `bootout` is async, so wait before `bootstrap` (the installer does).
+- From a Cowork sandbox: a worktree's `.git` file points at Mac paths, so read through the main checkout
+  with `git --no-optional-locks`, never run state-changing git there, and expect that it cannot delete
+  files (ask the user or move them aside).
+- `gh` needs a default repo in each worktree (`worker.sh` sets it from `GH_REPO`). Branch protection and
+  org billing may belong to someone else — the sealed pre-push hook is the local barrier, and server-side
+  branch protection is the real one where the plan allows it.
+- A long-lived worker is the expensive part: one package per worker, then retire or recycle it. Workers
+  run on Sonnet by default (`WORKER_MODEL` overrides).
+
 ## Updating
 `git -C ~/cc-orchestration pull && ~/cc-orchestration/install.sh <repo>` → PR the diff like any change.
 Root-sealed hook (`sudo chown -R root <repo>/.git/protected-hooks`) → install prints the sudo command
@@ -89,3 +111,7 @@ to update it. Re-run `mac/launchd/install.sh` after moving the kit or a repo.
 - Permission prompts stall a worker → the tracker shows it red with the command; add the command
   prefix to EXTRA_ALLOW in `orchestration.conf`, re-run install.sh, merge, restart the worker.
 - `bash scripts/guard-selftest.sh` in the repo must pass after any guard/hook/settings change.
+- `alerts/` in `<repo>/.claude/bridge/` (watchdog): a stale spawner heartbeat means the launchd agent died
+  (`launchctl list | grep cc-spawner`, then `launchctl kickstart -k`); a stuck worker needs its prompt
+  answered and the command added to `EXTRA_ALLOW`.
+- `recycle-log/<name>.refused` / `retire-log/<name>.refused` name the reason; nothing is touched.

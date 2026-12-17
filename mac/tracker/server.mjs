@@ -15,6 +15,7 @@ const STATE_DIR = join(ROOT, "state");
 const PUBLIC_DIR = join(ROOT, "public");
 const PORT = Number(process.env.PORT || 7777);
 const HIDE_DEAD_AFTER_MS = 2 * 3600e3;      // dead sessions disappear from the board
+const HIDE_SILENT_AFTER_MS = 24 * 3600e3;   // so do idle ones that have been silent this long
 const DELETE_STATE_AFTER_MS = 24 * 3600e3;  // and their state files are cleaned up
 const SILENT_DEAD_MS = 6 * 3600e3;          // no pid known + silent this long → dead
 
@@ -212,8 +213,13 @@ function sessions() {
       headline = `Чекає: ${(s.headline || "").replace(/^Bash: /, "")}`;
     }
 
+    // A worker whose newest report is `done` has finished its job: the board folds it away, and no
+    // "idle" push is sent for it. Anything idle and silent for a day is hidden entirely.
+    const finished = state === "idle" && !!answered && report.status === "done";
+    if ((state === "idle" || finished) && now - lastMs > HIDE_SILENT_AFTER_MS) continue;
     out.push({
       id: s.session_id,
+      finished,
       name: basename(cwd) || s.session_id.slice(0, 8),
       branch: cwd ? gitBranch(cwd) : null,
       cwd,
@@ -312,6 +318,7 @@ function notifyTick() {
   const live = new Set();
   for (const s of list) {
     if (!LABEL[s.state]) continue;
+    if (s.finished) continue;   // a finished worker idling is expected, not news
     if (s.state === "dead" && /закрита/.test(s.headline || "")) continue;  // normal exit: no buzz
     const key = `${s.id}|${s.state}|${s.since}`;
     live.add(key);

@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 # Start a bridge worker detached in tmux and get it past Claude Code's start-up dialogs.
-#   scripts/worker-up.sh <name> [branch]
+#   scripts/worker-up.sh <name> [branch] [base]
+# base → the branch a NEW worker branch is cut from (default @@BASE@@); see worker.sh WORKER_BASE.
 # Attach later with: tmux attach -t cc-<name>   (detach with Ctrl-b d)
 # WORKER_RC=1 (in this script's environment) starts the worker with Remote Control and accepts the
 # Remote Control dialog; otherwise that dialog is answered "Never mind".
+# WORKER_MODEL (this script's environment) is the session's main model; worker.sh defaults it to sonnet.
 set -euo pipefail
-[ $# -ge 1 ] || { echo "usage: scripts/worker-up.sh <name> [branch]" >&2; exit 1; }
-name=$1; branch=${2:-}
+[ $# -ge 1 ] || { echo "usage: scripts/worker-up.sh <name> [branch] [base]" >&2; exit 1; }
+name=$1; branch=${2:-}; base=${3:-}
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$ ]] || { echo "invalid worker name: letters, digits, _ and - only" >&2; exit 1; }
 repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)
-. "$repo/scripts/lib/branch-trust.sh"   # valid_worker_branch, worktree_branch
+. "$repo/scripts/lib/branch-trust.sh"   # valid_worker_branch, valid_base_branch, worktree_branch
 if [ -n "$branch" ] && ! valid_worker_branch "$branch"; then
   echo "invalid branch name (@@PROTECTED_SLASH@@, origin/*, refs/*, HEAD and ref syntax are refused)" >&2; exit 1
+fi
+if [ -n "$base" ] && ! valid_base_branch "$base"; then
+  echo "invalid base branch name (protected branches other than @@BASE@@, origin/*, refs/*, HEAD and ref syntax are refused)" >&2; exit 1
 fi
 command -v tmux >/dev/null || { echo "tmux is required: brew install tmux" >&2; exit 1; }
 common=$(git -C "$repo" rev-parse --git-common-dir); case "$common" in /*) ;; *) common="$repo/$common" ;; esac
 main=$(cd "$common/.." && pwd)
 worker_rc=${WORKER_RC:-0}
+worker_model=${WORKER_MODEL:-}
 sess="cc-$name"
 # "=" makes tmux match the session name exactly; a bare -t cc-x also matches cc-x-anything (prefix).
 sess_t="=$sess"; pane_t="=$sess:"   # session target / window-pane target
@@ -49,8 +55,9 @@ fi
 # argv form (no shell string): tmux executes the command directly, so nothing in name/branch is re-parsed.
 # remain-on-exit is chained into the SAME tmux invocation, so a worker that exits at once (e.g. a
 # refused branch) still leaves its last screen to report. -e passes WORKER_RC explicitly: a tmux
-# server started earlier would not inherit it from this shell.
+# server started earlier would not inherit it from this shell; WORKER_MODEL and WORKER_BASE ride the same way.
 tmux new-session -d -s "$sess" -x 200 -y 50 -c "$repo" -e "WORKER_RC=$worker_rc" \
+  -e "WORKER_MODEL=$worker_model" -e "WORKER_BASE=$base" \
   bash scripts/worker.sh "$name" ${branch:+"$branch"} \; set-option -t "$pane_t" remain-on-exit on
 # Interrupted before the banner (Ctrl-C, or the spawner being killed): do not leave a half-started
 # session behind that the next request would mistake for a worker. Cleared once the banner is seen.

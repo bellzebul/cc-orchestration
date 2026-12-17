@@ -97,9 +97,8 @@ if has '(git([[:space:]]+(-C|-c|--git-dir=?|--work-tree=?)[[:space:]]*[^[:space:
     done
   done <<< "$cmd"
 fi
-if has 'gh[[:space:]]+pr[[:space:]]+(create|edit)[^|;]*(--base|-B)[[:space:]=]*["'"'"']?(@@RELEASE_ALT@@)([[:space:];&|)]|$)'; then
-  block 'PRs target @@BASE@@, never @@RELEASE@@. @@RELEASE@@ moves only by a human.'
-fi
+# Opening or retargeting a PR into @@RELEASE@@ is allowed: it moves nothing. Merging into it stays
+# human-only — see the gh pr merge base check below.
 # S6a: the admin check runs BEFORE the base lookup (which would otherwise answer first), and also
 # matches -R/--repo (or anything) between gh, pr and merge.
 if has 'gh[[:space:]]+pr[[:space:]]+merge[^|;&]*--admin' || has 'gh[[:space:]]+([^|;&]*[[:space:]])?pr[[:space:]]+([^|;&]*[[:space:]])?merge[[:space:]]([^|;&]*[[:space:]])?--admin'; then
@@ -218,6 +217,31 @@ if has 'bridge/spawn(-log)?([/[:space:]]|$)'; then
     printf '%s' "$seg" | grep -Eq '>' && block 'writing spawn requests is the orchestrator'"'"'s job, not a worker'"'"'s.'
     printf '%s' "$seg" | grep -Eq '^[[:space:]]*(cat|less|head|tail|grep|rg|ls|wc|file|stat)([[:space:]]|$)' \
       || block 'writing spawn requests is the orchestrator'"'"'s job, not a worker'"'"'s (.claude/bridge/spawn may only be read).'
+  done
+  set +f
+fi
+# 5. retire requests remove a worker's worktree and branch as the human: the same rule as spawn requests.
+if has 'bridge/retire(-log)?([/[:space:]]|$)'; then
+  set -f
+  IFS=';' read -r -a _rsegs <<< "$(split_segs "$cmd")"
+  for seg in ${_rsegs[@]+"${_rsegs[@]}"}; do
+    printf '%s' "$seg" | grep -Eq 'bridge/retire(-log)?([/[:space:]]|$)' || continue
+    printf '%s' "$seg" | grep -Eq '>' && block 'writing retire requests is the orchestrator'"'"'s job, not a worker'"'"'s.'
+    printf '%s' "$seg" | grep -Eq '^[[:space:]]*(cat|less|head|tail|grep|rg|ls|wc|file|stat)([[:space:]]|$)' \
+      || block 'writing retire requests is the orchestrator'"'"'s job, not a worker'"'"'s (.claude/bridge/retire may only be read).'
+  done
+  set +f
+fi
+# 6. recycle requests restart a worker as the human, and the base records tell retire/recycle where a worker's
+#    branch merges to: the same rule as spawn requests. Nothing but the orchestrator writes them.
+if has 'bridge/recycle(-log)?([/[:space:]]|$)|cc-worker-base'; then
+  set -f
+  IFS=';' read -r -a _ysegs <<< "$(split_segs "$cmd")"
+  for seg in ${_ysegs[@]+"${_ysegs[@]}"}; do
+    printf '%s' "$seg" | grep -Eq 'bridge/recycle(-log)?([/[:space:]]|$)|cc-worker-base' || continue
+    printf '%s' "$seg" | grep -Eq '>' && block 'writing recycle requests or worker base records is the orchestrator'"'"'s job, not a worker'"'"'s.'
+    printf '%s' "$seg" | grep -Eq '^[[:space:]]*(cat|less|head|tail|grep|rg|ls|wc|file|stat)([[:space:]]|$)' \
+      || block 'writing recycle requests or worker base records is the orchestrator'"'"'s job, not a worker'"'"'s (.claude/bridge/recycle and cc-worker-base may only be read).'
   done
   set +f
 fi

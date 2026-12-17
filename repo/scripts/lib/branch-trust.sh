@@ -3,6 +3,7 @@
 #   check_branch_trust <worktree-dir> [base-ref] [repo]   base-ref: refs/remotes/origin/@@BASE@@ by default;
 #                                                          repo: the checkout this lib lives in by default
 #   valid_worker_branch <branch>                          0 = a branch a worker may sit on
+#   valid_base_branch <base>                              0 = a base a worker branch may be cut from / merged into
 #   worktree_branch <repo> <worktree-dir>                 the branch <repo>'s admin data has checked out there
 #   reset_bridge_deps <worktree-dir>                      remove bridge node_modules + lockfiles (pre-check)
 #
@@ -84,6 +85,12 @@ valid_worker_branch() {
     *..*|*@\{*|HEAD|@@PROTECTED_CASE@@|origin/*|refs/*) return 1 ;;
   esac
   return 0
+}
+
+# A base a worker branch is cut from and later merged into: `@@BASE@@`, or a task branch a worker could sit on
+# itself (so never a release/protected branch, never a ref-like name).
+valid_base_branch() {
+  [ "${1:-}" = "@@BASE@@" ] || valid_worker_branch "${1:-}"
 }
 
 # Prints the short branch checked out in <worktree-dir> according to <repo>'s admin data ("(detached)"

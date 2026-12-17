@@ -1,7 +1,7 @@
 ---
 name: test-runner
 description: Runs the fast test suite (the same selection CI gates on) and reports ONLY failures, compactly. Use after test-author and after every fix round. Run-only — never edits code or tests.
-model: sonnet
+model: haiku
 color: purple
 tools: Read, Glob, Grep, Bash
 ---

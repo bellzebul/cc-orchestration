@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Full regression run for the kit: renders it (BASE=dev, RELEASE=main) into a scratch repo with a scratch
 # origin and runs the reference pytest suites against the rendered files:
-#   - test_bash_guard_battery.py  (~670 guard probes + the differential vs origin/dev)
+#   - test_bash_guard_battery.py  (~700 guard probes + the differential vs origin/dev)
 #   - test_pre_push_hook.py       (the sealed pre-push hook)
-#   - test_worker_scripts.py      (branch-trust, worker.sh, worker-up.sh, spawner)
+#   - test_worker_scripts.py      (branch-trust, worker.sh, worker-up.sh, spawner, task-branch bases)
+#   - test_worker_retire.py       (worker-retire.sh, worker-recycle.sh and the spawner's retire/recycle/sweep paths)
+#   - test_worker_watchdog.py     (heartbeat + stuck-worker watchdog, alerts, nudges, ntfy push)
 #   - test_bridge_yaml_scalar.py  (bridge_reply needs/action validation and YAML quoting)
 # Needs: python3 with pytest, pydantic-settings and pyyaml, git, node, npm, bash. Run it before publishing a kit change.
 set -euo pipefail

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Login agents (launchd) for the agent tracker server and for one worker spawner per repo.
-#   mac/launchd/install.sh [--spawner <repo-dir>]... [--no-tracker]
+#   mac/launchd/install.sh [--spawner <repo-dir>]... [--no-tracker]   (each spawner also gets a 5-minute heartbeat watchdog)
 #   mac/launchd/install.sh --uninstall
 # Each agent starts at login and is restarted by launchd if it exits. Logs: ~/Library/Logs/cc-*.log
 # Re-running replaces the agents it manages (repos not named again keep their spawner).
@@ -24,8 +24,12 @@ for t in node claude tmux gh uv npm; do p=$(command -v $t 2>/dev/null || true); 
 unload() { launchctl bootout "gui/$uid/$1" 2>/dev/null || true
   for _ in $(seq 1 50); do launchctl print "gui/$uid/$1" >/dev/null 2>&1 || break; sleep 0.2; done; }   # bootout is async
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
-agent() {  # agent <label> <workdir> <command> <log>
-  local label=$1 dir=$2 cmd=$3 log=$4 f="$dst/$1.plist"
+agent() {  # agent <label> <workdir> <command> <log> [interval-seconds: run the command that often instead of keeping it alive]
+  local label=$1 dir=$2 cmd=$3 log=$4 every=${5:-} f="$dst/$1.plist" life
+  if [ -n "$every" ]; then life="<key>StartInterval</key><integer>$every</integer>"   # no RunAtLoad: the spawner has not written its first heartbeat yet
+  else life="<key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>"; fi
   unload "$label"
   cat > "$f" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -36,10 +40,8 @@ agent() {  # agent <label> <workdir> <command> <log>
   <key>ProgramArguments</key>
   <array><string>/bin/bash</string><string>-c</string><string>cd "$(xml "$dir")" &amp;&amp; exec $(xml "$cmd")</string></array>
   <key>WorkingDirectory</key><string>$(xml "$dir")</string>
-  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$path")</string></dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>10</integer>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$path")</string><key>CC_TRACKER_DIR</key><string>$(xml "$kit/tracker")</string></dict>
+  $life
   <key>StandardOutPath</key><string>$(xml "$log")</string>
   <key>StandardErrorPath</key><string>$(xml "$log")</string>
 </dict>
@@ -59,6 +61,9 @@ for repo in ${spawners[@]+"${spawners[@]}"}; do
   # basename + short hash of the full path: two repos with the same folder name get separate agents
   name="$(basename "$repo" | tr -c 'A-Za-z0-9\n' '-')-$(printf '%s' "$repo" | shasum | cut -c1-6)"
   agent "com.$user.cc-spawner.$name" "$repo" "bash scripts/worker-spawner.sh" "$HOME/Library/Logs/cc-spawner-$name.log"
+  # A dead spawner cannot alert on itself: an independent check every 5 minutes (stale heartbeat -> alert file + phone push).
+  [ -f "$repo/scripts/worker-watchdog.sh" ] && \
+    agent "com.$user.cc-watchdog.$name" "$repo" "bash scripts/worker-watchdog.sh heartbeat" "$HOME/Library/Logs/cc-watchdog-$name.log" 300
 done
 sleep 2
 launchctl list | grep "com.$user.cc-" || true
